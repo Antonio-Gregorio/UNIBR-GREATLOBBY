@@ -1,0 +1,1412 @@
+diff --git a/UNI2_IM.vcxproj b/UNI2_IM.vcxproj
+index 278f93f..ac6613a 100644
+--- a/UNI2_IM.vcxproj
++++ b/UNI2_IM.vcxproj
+@@ -619,6 +619,7 @@
+     <ClCompile Include="src\Overlay\Widgets\PalettePicks.cpp" />
+     <ClCompile Include="src\Overlay\Windows\OnlinePalettesView.cpp" />
+     <ClCompile Include="src\Network\ModChannel.cpp" />
++    <ClCompile Include="src\Network\Steam\SteamCallbackGate.cpp" />
+     <ClCompile Include="src\Network\ModHandshake.cpp" />
+     <ClCompile Include="src\Network\MatchKind.cpp" />
+     <ClCompile Include="src\Network\OnlinePatch.cpp" />
+@@ -1371,6 +1372,7 @@
+     <ClInclude Include="src\Overlay\Widgets\PalettePicks.h" />
+     <ClInclude Include="src\Overlay\Windows\OnlinePalettesView.h" />
+     <ClInclude Include="src\Network\ModChannel.h" />
++    <ClInclude Include="src\Network\Steam\SteamCallbackGate.h" />
+     <ClInclude Include="src\Network\ModHandshake.h" />
+     <ClInclude Include="src\Network\MatchKind.h" />
+     <ClInclude Include="src\Network\OnlinePatch.h" />
+diff --git a/UNI2_IM.vcxproj.filters b/UNI2_IM.vcxproj.filters
+index 951aaed..102e8d4 100644
+--- a/UNI2_IM.vcxproj.filters
++++ b/UNI2_IM.vcxproj.filters
+@@ -1668,6 +1668,9 @@
+     <ClCompile Include="src\Network\ModChannel.cpp">
+       <Filter>Network</Filter>
+     </ClCompile>
++    <ClCompile Include="src\Network\Steam\SteamCallbackGate.cpp">
++      <Filter>Network\Steam</Filter>
++    </ClCompile>
+     <ClCompile Include="src\Network\ModHandshake.cpp">
+       <Filter>Network</Filter>
+     </ClCompile>
+@@ -4019,6 +4022,9 @@
+     <ClInclude Include="src\Network\ModChannel.h">
+       <Filter>Network</Filter>
+     </ClInclude>
++    <ClInclude Include="src\Network\Steam\SteamCallbackGate.h">
++      <Filter>Network\Steam</Filter>
++    </ClInclude>
+     <ClInclude Include="src\Network\ModHandshake.h">
+       <Filter>Network</Filter>
+     </ClInclude>
+diff --git a/src/Addons/AddonApi.h b/src/Addons/AddonApi.h
+index c7725b3..01df0d4 100644
+--- a/src/Addons/AddonApi.h
++++ b/src/Addons/AddonApi.h
+@@ -3,7 +3,11 @@
+ #include <cstddef>
+ #include <cstdint>
+ 
+-#define UNI2_ADDON_API_VERSION 2u
++#define UNI2_ADDON_API_VERSION 3u
++
++#define UNI2_MODMSG_MAGIC 0x32494e55u
++#define UNI2_MODMSG_MAX_BYTES 4096
++#define UNI2_MODMSG_FIRST_ADDON_KIND 5u
+ #define UNI2_ADDON_INIT_EXPORT "UNI2_AddonInit"
+ #define UNI2_ADDON_SHUTDOWN_EXPORT "UNI2_AddonShutdown"
+ 
+@@ -43,6 +47,52 @@ struct Uni2GameResult
+ 	size_t recordSize;
+ };
+ 
++enum Uni2NetBackend
++{
++	UNI2_NET_NONE = 0,
++	UNI2_NET_PLAYERS = 1,
++	UNI2_NET_SPECTATOR = 2,
++	UNI2_NET_UNKNOWN = 3
++};
++
++enum Uni2SpectateState
++{
++	UNI2_SPECTATE_IDLE = 0,
++	UNI2_SPECTATE_ASKING = 1,
++	UNI2_SPECTATE_PENDING = 2,
++	UNI2_SPECTATE_WAITING = 3,
++	UNI2_SPECTATE_ENTERING = 4,
++	UNI2_SPECTATE_WATCHING = 5,
++	UNI2_SPECTATE_REFUSED = 6,
++	UNI2_SPECTATE_KICKED = 7
++};
++
++struct Uni2NetStatus
++{
++	uint32_t size;
++	uint32_t session;
++	int backend;
++	bool netplayActive;
++	bool synchronizing;
++	bool hasPeer;
++	uint32_t peerState;
++	int peerPending;
++	int peerPing;
++	uint64_t peer;
++	uint64_t lobby;
++	int players;
++	int spectators;
++	int netplayFrame;
++	int rollbacks;
++};
++
++struct Uni2ModMessageHeader
++{
++	uint32_t magic;
++	uint16_t version;
++	uint16_t kind;
++};
++
+ struct Uni2AddonHost
+ {
+ 	uint32_t apiVersion;
+@@ -122,6 +172,60 @@ struct Uni2AddonHost
+ 	int (__stdcall* configGetInt)(const char* section, const char* key, int fallback);
+ 	void (__stdcall* configSetString)(const char* section, const char* key, const char* value);
+ 	void (__stdcall* configSetInt)(const char* section, const char* key, int value);
++
++	// ---- API v3 (check apiVersion >= 3 before using anything below) ----
++	// Netplay, spectating, mod messages and frame pacing: what a network addon such as Great Lobby needs.
++
++	// Fills out (set out->size = sizeof(Uni2NetStatus) first). False when out is null or too small.
++	bool (__stdcall* getNetStatus)(Uni2NetStatus* out);
++	void (__stdcall* netLog)(const char* message);
++
++	// Mod messages ride IM's Steam P2P channel. Every message starts with a Uni2ModMessageHeader
++	// (magic UNI2_MODMSG_MAGIC, your kind); kinds below UNI2_MODMSG_FIRST_ADDON_KIND belong to IM.
++	bool (__stdcall* registerModMessages)(
++		uint16_t kind,
++		void (__stdcall* cb)(const uint8_t* data, int size, uint64_t from, void* user),
++		void* user);
++	bool (__stdcall* sendModMessage)(uint64_t to, const void* data, int size, uint32_t ttlMs, const char* label);
++
++	// IM's spectator mode (Uni2SpectateState).
++	int (__stdcall* getSpectateState)();
++	bool (__stdcall* spectateWatch)(uint64_t host);
++	// Leaves the host; with toMainMenu, also ends a spectated match that is running here.
++	void (__stdcall* spectateLeave)(bool toMainMenu);
++	bool (__stdcall* getSpectatorsAllowed)();
++	void (__stdcall* setSpectatorsAllowed)(bool allowed);
++	// Newest frame received from the host, and frames received but not played yet.
++	int (__stdcall* getSpectateNewestFrame)();
++	int (__stdcall* getSpectateBufferedFrames)();
++
++	// When the game asks for a netplay session, cb may build it (return true) instead of IM. Null clears it.
++	void (__stdcall* setSessionBuilder)(bool (__stdcall* cb)(void* holder, void* user), void* user);
++	// Asked after every game update: true runs one more update in the same tick (up to 7). Null clears it.
++	void (__stdcall* setCatchUp)(bool (__stdcall* cb)(void* user), void* user);
++	// Asked before every Present: true skips showing that frame. Null clears it.
++	void (__stdcall* setPresentSkip)(bool (__stdcall* cb)(void* user), void* user);
++
++	// A full-screen addon screen owns the keyboard: IM's hotkeys and overlay keys stay off while it is set.
++	void (__stdcall* setKeyboardModal)(bool modal);
++	bool (__stdcall* isImOverlayOpen)();
++
++	// IM palettes: a character's palette folder, re-reading it, and the colour worn in online matches.
++	bool (__stdcall* getPaletteFolder)(int charaId, char* outBuf, size_t outSize);
++	void (__stdcall* rescanPalettes)(int charaId);
++	void (__stdcall* setNetworkPalettePick)(int charaId, int colour, const char* file);
++
++	// True for the stages the game itself has (bg number), false for IM custom stages and empty slots.
++	bool (__stdcall* isGameStage)(int number);
++
++	// The game's own Steam lobby callbacks (lobby enter/created/data/chat/invite/kicked/match list/join
++	// requested) pass through drop() first; true keeps that event from the game. IM wraps them from DllMain,
++	// before the game registers them.
++	void (__stdcall* registerSteamCallbackFilter)(bool (__stdcall* drop)(int callbackId, const void* data, void* user),
++		void* user);
++
++	// Bytes of match inputs this PC has sent to its spectators since the game started (only grows).
++	uint64_t (__stdcall* getSpectateUploadBytes)();
+ };
+ 
+ typedef bool (__stdcall* Uni2AddonInitFn)(const Uni2AddonHost* host, const char* addonDir);
+diff --git a/src/Addons/AddonManager.cpp b/src/Addons/AddonManager.cpp
+index def0a59..d60b191 100644
+--- a/src/Addons/AddonManager.cpp
++++ b/src/Addons/AddonManager.cpp
+@@ -24,7 +24,20 @@
+ #include "Game/Replays/ReplayFiles.h"
+ #include "Game/Tables/CharaTables.h"
+ #include "Hooks/HookManager.h"
++#include "Core/Input/KeyboardCapture.h"
+ #include "Network/GameResults.h"
++#include "Network/ModChannel.h"
++#include "Network/NetLink.h"
++#include "Network/NetLog.h"
++#include "Network/Spectate/SpectateFeed.h"
++#include "Network/Spectate/SpectateHost.h"
++#include "Network/Spectate/SpectateViewer.h"
++#include "Network/Steam/SteamCallbackGate.h"
++#include "Overlay/Framework/WindowManager.h"
++#include "Palette/NetworkPick.h"
++#include "Palette/PaletteLibrary.h"
++#include "Game/Stages/StageLibrary.h"
++#include "Training/FrameStepper.h"
+ #include "Network/Steam/RichPresence.h"
+ #include "Network/Steam/SteamInterfaces.h"
+ #include "Overlay/Hud/NotificationBar.h"
+@@ -485,6 +498,219 @@ void __stdcall HostConfigSetInt(const char* section, const char* key, int value)
+ 	Settings::SaveInt(section, key, value);
+ }
+ 
++// ---------------------------------------------------------------- API v3: netplay, spectating, frame pacing
++
++struct ModRoute
++{
++	uint16_t kind;
++	void (__stdcall* cb)(const uint8_t* data, int size, uint64_t from, void* user);
++	void* user;
++};
++
++using SessionBuilderFn = bool (__stdcall*)(void* holder, void* user);
++using UserPredicateFn = bool (__stdcall*)(void* user);
++
++std::vector<ModRoute> g_modRoutes;
++std::atomic<SessionBuilderFn> g_sessionBuilder{ nullptr };
++void* g_sessionBuilderUser = nullptr;
++std::atomic<UserPredicateFn> g_catchUp{ nullptr };
++void* g_catchUpUser = nullptr;
++std::atomic<UserPredicateFn> g_presentSkip{ nullptr };
++void* g_presentSkipUser = nullptr;
++
++bool __stdcall HostGetNetStatus(Uni2NetStatus* out)
++{
++	if (out == nullptr || out->size < sizeof(Uni2NetStatus))
++		return false;
++
++	NetLink::Snapshot snapshot = {};
++	NetLink::Copy(snapshot);
++
++	const uint32_t size = out->size;
++	*out = {};
++	out->size = size;
++	out->session = snapshot.session;
++	out->backend = static_cast<int>(snapshot.backend);
++	out->netplayActive = snapshot.netplayActive;
++	out->synchronizing = snapshot.synchronizing;
++	out->hasPeer = snapshot.hasPeer;
++	out->peerState = snapshot.peer.state;
++	out->peerPending = snapshot.peer.pending;
++	out->peerPing = snapshot.peer.ping;
++	out->peer = snapshot.peer.id;
++	out->lobby = snapshot.lobby;
++	out->players = snapshot.players;
++	out->spectators = snapshot.spectators;
++	out->netplayFrame = snapshot.netplayFrame;
++	out->rollbacks = snapshot.rollbacks;
++	return true;
++}
++
++void __stdcall HostNetLog(const char* message)
++{
++	if (message != nullptr)
++		NetLog::Write("%s", message);
++}
++
++void ModRouteTrampoline(const uint8_t* data, int size, uint64_t from)
++{
++	if (data == nullptr || size < static_cast<int>(sizeof(Uni2ModMessageHeader)))
++		return;
++
++	Uni2ModMessageHeader header = {};
++	memcpy(&header, data, sizeof(header));
++
++	for (const ModRoute& route : g_modRoutes)
++	{
++		if (route.kind == header.kind && route.cb != nullptr)
++			route.cb(data, size, from, route.user);
++	}
++}
++
++bool __stdcall HostRegisterModMessages(uint16_t kind,
++	void (__stdcall* cb)(const uint8_t* data, int size, uint64_t from, void* user), void* user)
++{
++	if (cb == nullptr || kind < UNI2_MODMSG_FIRST_ADDON_KIND)
++		return false;
++
++	g_modRoutes.push_back({ kind, cb, user });
++	ModChannel::Register(kind, &ModRouteTrampoline);
++	return true;
++}
++
++bool __stdcall HostSendModMessage(uint64_t to, const void* data, int size, uint32_t ttlMs, const char* label)
++{
++	if (data == nullptr || size < static_cast<int>(sizeof(Uni2ModMessageHeader)) || size > UNI2_MODMSG_MAX_BYTES)
++		return false;
++
++	return ModChannel::SendTo(to, data, size, ttlMs, label != nullptr ? label : "addon message");
++}
++
++int __stdcall HostGetSpectateState()
++{
++	return static_cast<int>(SpectateViewer::GetState());
++}
++
++bool __stdcall HostSpectateWatch(uint64_t host)
++{
++	return SpectateViewer::Watch(host);
++}
++
++void __stdcall HostSpectateLeave(bool toMainMenu)
++{
++	if (toMainMenu)
++		SpectateViewer::LeaveToMenu();
++	else
++		SpectateViewer::Leave();
++}
++
++bool __stdcall HostGetSpectatorsAllowed()
++{
++	return SpectateHost::IsAllowed();
++}
++
++void __stdcall HostSetSpectatorsAllowed(bool allowed)
++{
++	SpectateHost::SetAllowed(allowed);
++}
++
++int __stdcall HostGetSpectateNewestFrame()
++{
++	return SpectateFeed::Newest();
++}
++
++int __stdcall HostGetSpectateBufferedFrames()
++{
++	return SpectateFeed::Buffered();
++}
++
++bool SessionBuilderBridge(void* holder)
++{
++	const SessionBuilderFn cb = g_sessionBuilder.load(std::memory_order_acquire);
++	return cb != nullptr && cb(holder, g_sessionBuilderUser);
++}
++
++void __stdcall HostSetSessionBuilder(SessionBuilderFn cb, void* user)
++{
++	g_sessionBuilderUser = user;
++	g_sessionBuilder.store(cb, std::memory_order_release);
++	SpectateViewer::SetSessionOverride(cb != nullptr ? &SessionBuilderBridge : nullptr);
++}
++
++bool CatchUpBridge()
++{
++	const UserPredicateFn cb = g_catchUp.load(std::memory_order_acquire);
++	return cb != nullptr && cb(g_catchUpUser);
++}
++
++void __stdcall HostSetCatchUp(UserPredicateFn cb, void* user)
++{
++	g_catchUpUser = user;
++	g_catchUp.store(cb, std::memory_order_release);
++	FrameStepper::SetCatchUp(cb != nullptr ? &CatchUpBridge : nullptr);
++}
++
++void __stdcall HostSetPresentSkip(UserPredicateFn cb, void* user)
++{
++	g_presentSkipUser = user;
++	g_presentSkip.store(cb, std::memory_order_release);
++}
++
++void __stdcall HostSetKeyboardModal(bool modal)
++{
++	KeyboardCapture::SetModalScreen(modal);
++}
++
++bool __stdcall HostIsImOverlayOpen()
++{
++	return WindowManager::GetInstance().IsOverlayActive();
++}
++
++bool __stdcall HostGetPaletteFolder(int charaId, char* outBuf, size_t outSize)
++{
++	if (charaId < 0)
++		return false;
++
++	return CopyStringOut(PaletteLibrary::FolderFor(charaId), outBuf, outSize);
++}
++
++void __stdcall HostRescanPalettes(int charaId)
++{
++	if (charaId >= 0)
++		PaletteLibrary::Rescan(charaId);
++}
++
++void __stdcall HostSetNetworkPalettePick(int charaId, int colour, const char* file)
++{
++	NetworkPick::Remember(charaId, colour, file != nullptr ? file : "");
++}
++
++bool __stdcall HostIsGameStage(int number)
++{
++	return StageLibrary::IsGameStage(number);
++}
++
++void __stdcall HostRegisterSteamCallbackFilter(bool (__stdcall* drop)(int callbackId, const void* data, void* user),
++	void* user)
++{
++	if (!SteamCallbackGate::AddFilter(drop, user))
++		LOG_ERROR("Addons: no room for another Steam callback filter");
++}
++
++uint64_t __stdcall HostGetSpectateUploadBytes()
++{
++	return SpectateHost::UploadedBytes();
++}
++
++void ClearV3()
++{
++	HostSetSessionBuilder(nullptr, nullptr);
++	HostSetCatchUp(nullptr, nullptr);
++	HostSetPresentSkip(nullptr, nullptr);
++	KeyboardCapture::SetModalScreen(false);
++	g_modRoutes.clear();
++}
++
+ Uni2AddonHost BuildHostTable()
+ {
+ 	g_gameDir = GetModDirectory();
+@@ -533,6 +759,28 @@ Uni2AddonHost BuildHostTable()
+ 	host.configGetInt = &HostConfigGetInt;
+ 	host.configSetString = &HostConfigSetString;
+ 	host.configSetInt = &HostConfigSetInt;
++	host.getNetStatus = &HostGetNetStatus;
++	host.netLog = &HostNetLog;
++	host.registerModMessages = &HostRegisterModMessages;
++	host.sendModMessage = &HostSendModMessage;
++	host.getSpectateState = &HostGetSpectateState;
++	host.spectateWatch = &HostSpectateWatch;
++	host.spectateLeave = &HostSpectateLeave;
++	host.getSpectatorsAllowed = &HostGetSpectatorsAllowed;
++	host.setSpectatorsAllowed = &HostSetSpectatorsAllowed;
++	host.getSpectateNewestFrame = &HostGetSpectateNewestFrame;
++	host.getSpectateBufferedFrames = &HostGetSpectateBufferedFrames;
++	host.setSessionBuilder = &HostSetSessionBuilder;
++	host.setCatchUp = &HostSetCatchUp;
++	host.setPresentSkip = &HostSetPresentSkip;
++	host.setKeyboardModal = &HostSetKeyboardModal;
++	host.isImOverlayOpen = &HostIsImOverlayOpen;
++	host.getPaletteFolder = &HostGetPaletteFolder;
++	host.rescanPalettes = &HostRescanPalettes;
++	host.setNetworkPalettePick = &HostSetNetworkPalettePick;
++	host.isGameStage = &HostIsGameStage;
++	host.registerSteamCallbackFilter = &HostRegisterSteamCallbackFilter;
++	host.getSpectateUploadBytes = &HostGetSpectateUploadBytes;
+ 	return host;
+ }
+ 
+@@ -739,7 +987,9 @@ void AddonManager::Initialize()
+ 	if (!g_discovered)
+ 		Discover(root);
+ 
+-	const Uni2AddonHost host = BuildHostTable();
++	// Addons may keep the pointer they get in UNI2_AddonInit and call through it later: the table lives as long as IM.
++	static Uni2AddonHost host = {};
++	host = BuildHostTable();
+ 
+ 	for (Record& record : g_records)
+ 	{
+@@ -770,6 +1020,7 @@ void AddonManager::Initialize()
+ 
+ 	LOG("Addons: %d of %d addon(s) loaded from %s", LoadedCount(), Count(), root.c_str());
+ 	AddonUpdateCheck::Start();
++	SteamCallbackGate::Verify();
+ }
+ 
+ void AddonManager::ReloadLua()
+@@ -809,6 +1060,7 @@ void AddonManager::Shutdown()
+ 
+ 	AddonUpdateCheck::Shutdown();
+ 	LuaHost::Shutdown();
++	ClearV3();
+ 
+ 	for (NativePlugin& plugin : g_nativePlugins)
+ 	{
+@@ -923,6 +1175,12 @@ void AddonManager::OnDeviceReset()
+ 	}
+ }
+ 
++bool AddonManager::SkipPresent()
++{
++	const UserPredicateFn cb = g_presentSkip.load(std::memory_order_acquire);
++	return cb != nullptr && cb(g_presentSkipUser);
++}
++
+ bool AddonManager::AnyOverlayOpen()
+ {
+ 	if (g_nativeBlocksInput.load(std::memory_order_acquire))
+diff --git a/src/Addons/AddonManager.h b/src/Addons/AddonManager.h
+index 361bba3..3884bba 100644
+--- a/src/Addons/AddonManager.h
++++ b/src/Addons/AddonManager.h
+@@ -34,6 +34,9 @@ namespace AddonManager
+ 	void OnDeviceLost();
+ 	void OnDeviceReset();
+ 
++	// An addon asked to skip showing this frame (a spectated match catching up to the live frame).
++	bool SkipPresent();
++
+ 	bool AnyOverlayOpen();
+ 	int Count();
+ 	int LoadedCount();
+diff --git a/src/Core/Boot/dllmain.cpp b/src/Core/Boot/dllmain.cpp
+index bdfa435..7d7238b 100644
+--- a/src/Core/Boot/dllmain.cpp
++++ b/src/Core/Boot/dllmain.cpp
+@@ -1,4 +1,5 @@
+ #include "Addons/AddonManager.h"
++#include "Network/Steam/SteamCallbackGate.h"
+ #include "Core/Boot/Compat.h"
+ #include "Core/Boot/Modules.h"
+ #include "Core/Config/IniStore.h"
+@@ -477,6 +478,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reasonForCall, LPVOID reserved)
+ 		}
+ 
+ 		Harness::InstallEarly();
++		SteamCallbackGate::InstallEarly();
+ 
+ 		g_shutdownEvent = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+ 
+diff --git a/src/Core/Input/KeyboardCapture.cpp b/src/Core/Input/KeyboardCapture.cpp
+index 76ac86f..6c6f2ae 100644
+--- a/src/Core/Input/KeyboardCapture.cpp
++++ b/src/Core/Input/KeyboardCapture.cpp
+@@ -9,6 +9,7 @@ constexpr int kKeyCaptureHoldFrames = 2;
+ 
+ std::atomic<int> g_textInputHold{ 0 };
+ std::atomic<int> g_keyCaptureHold{ 0 };
++std::atomic<bool> g_modalScreen{ false };
+ 
+ }
+ 
+@@ -48,8 +49,14 @@ bool KeyboardCapture::IsKeyCaptureActive()
+ 	return g_keyCaptureHold.load(std::memory_order_relaxed) > 0;
+ }
+ 
++void KeyboardCapture::SetModalScreen(bool active)
++{
++	g_modalScreen.store(active, std::memory_order_relaxed);
++}
++
+ bool KeyboardCapture::HoldsKeyboard()
+ {
+-	return g_textInputHold.load(std::memory_order_relaxed) > 0 ||
++	return g_modalScreen.load(std::memory_order_relaxed) ||
++		g_textInputHold.load(std::memory_order_relaxed) > 0 ||
+ 		g_keyCaptureHold.load(std::memory_order_relaxed) > 0;
+ }
+diff --git a/src/Core/Input/KeyboardCapture.h b/src/Core/Input/KeyboardCapture.h
+index 2eaa578..fd2396e 100644
+--- a/src/Core/Input/KeyboardCapture.h
++++ b/src/Core/Input/KeyboardCapture.h
+@@ -10,5 +10,8 @@ namespace KeyboardCapture
+ 	void ReleaseAll();
+ 
+ 	bool IsKeyCaptureActive();
++	// A full-screen mod screen (Great Lobby) owns the keyboard until it closes. ReleaseAll leaves it alone.
++	void SetModalScreen(bool active);
++
+ 	bool HoldsKeyboard();
+ }
+diff --git a/src/D3D9/Device/DeviceHooks.cpp b/src/D3D9/Device/DeviceHooks.cpp
+index 92dbf20..10ebc07 100644
+--- a/src/D3D9/Device/DeviceHooks.cpp
++++ b/src/D3D9/Device/DeviceHooks.cpp
+@@ -26,6 +26,7 @@
+ #include "D3D9/Post/SceneUpscale.h"
+ #include "D3D9/Draw/DrawTrace.h"
+ #include "D3D9/Draw/TargetDump.h"
++#include "Addons/AddonManager.h"
+ #include "D3D9/Post/PostChain.h"
+ #include "Core/Boot/BackgroundPriority.h"
+ #include "Game/Display/DisplaySync.h"
+@@ -755,7 +756,7 @@ HRESULT STDMETHODCALLTYPE HookedPresent(IDirect3DDevice9* device, const RECT* so
+ 	DrawTrace::OnPresentEnd();
+ 	CleanFrame::OnPresent();
+ 
+-	if (device == g_device && IsFastForwardingUnseen())
++	if (device == g_device && (IsFastForwardingUnseen() || AddonManager::SkipPresent()))
+ 	{
+ 		Profiler::EndPresentFrame();
+ 		SpikeWatch::OnPresent();
+diff --git a/src/Network/Spectate/SpectateFeed.cpp b/src/Network/Spectate/SpectateFeed.cpp
+index a1852db..b781d86 100644
+--- a/src/Network/Spectate/SpectateFeed.cpp
++++ b/src/Network/Spectate/SpectateFeed.cpp
+@@ -18,7 +18,7 @@ typedef int(__fastcall* PollFn)(void*, void*, int, int);
+ typedef int(__fastcall* SyncInputFn)(void*, void*, void*, int, int*);
+ typedef void(__cdecl* OnEventFn)(void*);
+ 
+-constexpr int kDepth = 4096;
++constexpr int kDepth = 32768;   // a whole match (about 9 minutes), for viewers who join mid-way
+ constexpr int kFirstTarget = 8;
+ constexpr int kTargetStep = 4;
+ constexpr int kMostTarget = 45;
+diff --git a/src/Network/Spectate/SpectateHost.cpp b/src/Network/Spectate/SpectateHost.cpp
+index ba378f9..f6d99f7 100644
+--- a/src/Network/Spectate/SpectateHost.cpp
++++ b/src/Network/Spectate/SpectateHost.cpp
+@@ -8,6 +8,7 @@
+ #include "Hooks/GameHook.h"
+ #include "Hooks/HookManager.h"
+ #include "Network/ModChannel.h"
++#include "Network/NetLink.h"
+ #include "Network/NetLog.h"
+ #include "Network/Spectate/SpectateCode.h"
+ #include "Network/Spectate/SpectateMatch.h"
+@@ -20,6 +21,7 @@
+ #include <Windows.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstdio>
+ #include <cstring>
+ 
+@@ -42,6 +44,16 @@ constexpr int kResendGapFrames = 240;
+ constexpr int kMostBehindFrames = 600;
+ constexpr int kMostQueued = 8;
+ 
++// Joining mid-match: the host keeps the setup of the match it is playing, and a viewer who asks while it runs
++// gets it at once and replays the match from its first frame (the relay keeps them all), fast-forwarding
++// on its side until it reaches the live frame.
++constexpr DWORD kLiveSettleMs = 1500;
++constexpr int kLateJoinMargin = 1200;
++// A viewer replaying the match from its first frame gets 2 batches per stream tick, one viewer per tick, and
++// only while the host's own netplay link has nothing waiting: the fight's packets go first.
++constexpr int kCatchUpBatches = 2;
++constexpr int kCatchUpResendGap = 2400;
++
+ GameHook<DispatchMatchFn> g_dispatchMatchHook("MatchDispatch");
+ 
+ SRWLOCK g_lock = SRWLOCK_INIT;
+@@ -63,6 +75,10 @@ bool g_startWaiting = false;
+ bool g_startLoading = false;
+ DWORD g_startAt = 0;
+ 
++SpectateWire::MatchStart g_live = {};
++bool g_liveValid = false;
++DWORD g_liveSince = 0;
++
+ uint8_t g_batch[sizeof(SpectateWire::Inputs) + SpectateWire::kMostFramesPerBatch * SpectateWire::kInputBytes] = {};
+ 
+ char g_code[SpectateCode::kTextBytes] = "";
+@@ -298,6 +314,8 @@ void WaitForStage(DWORD now)
+ void BeginMatch(DWORD now)
+ {
+ 	SpectateRelay::Reset();
++	g_liveValid = false;
++	g_liveSince = now;
+ 
+ 	AcquireSRWLockExclusive(&g_lock);
+ 
+@@ -306,6 +324,7 @@ void BeginMatch(DWORD now)
+ 		const bool fresh = viewer.armedAt != 0 && now - viewer.armedAt < kArmedFreshMs;
+ 
+ 		viewer.watching = g_allowed && viewer.state == SpectateHost::Viewer_Accepted && viewer.prepared && fresh;
++		viewer.catchingUp = false;
+ 		viewer.prepared = false;
+ 		viewer.sentThrough = -1;
+ 		viewer.ackedFrame = -1;
+@@ -318,6 +337,62 @@ void BeginMatch(DWORD now)
+ 	ReleaseSRWLockExclusive(&g_lock);
+ }
+ 
++void CaptureLive(DWORD now)
++{
++	if (g_liveValid || now - g_liveSince < kLiveSettleMs)
++		return;
++
++	g_live = {};
++	g_live.message = SpectateWire::Make(SpectateWire::Type_MatchStart, 0);
++
++	if (!SpectateMatch::Capture(g_live.snapshot))
++		return;
++
++	SpectateMatch::ResolveStage(g_live.snapshot);
++	g_liveValid = true;
++	LOG("SpectateHost: the running match can now be joined mid-way (stage %d)", SpectateMatch::StageOf(g_live.snapshot));
++}
++
++void LateJoin(DWORD now)
++{
++	if (!g_liveValid || SpectateRelay::Confirmed() >= SpectateRelay::kLogFrames - kLateJoinMargin)
++		return;
++
++	std::vector<uint64_t> joining;
++
++	AcquireSRWLockExclusive(&g_lock);
++
++	for (Viewer& viewer : g_viewers)
++	{
++		const bool fresh = viewer.armedAt != 0 && now - viewer.armedAt < kArmedFreshMs;
++
++		if (!g_allowed || viewer.state != SpectateHost::Viewer_Accepted || viewer.watching || !fresh)
++			continue;
++
++		viewer.watching = true;
++		viewer.catchingUp = true;
++		viewer.prepared = false;
++		viewer.sentThrough = -1;
++		viewer.ackedFrame = -1;
++		viewer.rewoundAt = now;
++		joining.push_back(viewer.id);
++	}
++
++	ReleaseSRWLockExclusive(&g_lock);
++
++	for (uint64_t id : joining)
++	{
++		const bool queued = ModChannel::SendTo(id, &g_live, sizeof(g_live), kStartTtlMs, "spectate match (mid-way)");
++		LOG("SpectateHost: %llu joins the running match at frame %d (%s)", static_cast<unsigned long long>(id),
++			SpectateRelay::Confirmed(), queued ? "setup queued" : "setup could not be queued");
++		NetLog::Write("spectate host: %llu joins mid-match and replays %d frame(s)", static_cast<unsigned long long>(id),
++			SpectateRelay::Confirmed());
++
++		if (!queued)
++			WithViewer(id, [](Viewer& viewer) { viewer.watching = false; viewer.catchingUp = false; });
++	}
++}
++
+ int PackBatch(int first, int last)
+ {
+ 	const int bytes = SpectateRelay::InputBytes();
+@@ -344,13 +419,18 @@ int PackBatch(int first, int last)
+ 
+ void Rewind(Viewer& viewer, DWORD now)
+ {
+-	if (viewer.sentThrough - viewer.ackedFrame < kResendGapFrames || now - viewer.rewoundAt < kRewindEveryMs)
++	const int gap = viewer.catchingUp ? kCatchUpResendGap : kResendGapFrames;
++
++	if (viewer.sentThrough - viewer.ackedFrame < gap || now - viewer.rewoundAt < kRewindEveryMs)
+ 		return;
+ 
+ 	viewer.sentThrough = viewer.ackedFrame;
+ 	viewer.rewoundAt = now;
+ }
+ 
++std::atomic<uint64_t> g_uploaded{ 0 };
++size_t g_catchUpTurn = 0;
++
+ void Stream(DWORD now)
+ {
+ 	if (now - g_streamedAt < kStreamEveryMs || SpectateRelay::InputBytes() == 0)
+@@ -359,27 +439,53 @@ void Stream(DWORD now)
+ 	g_streamedAt = now;
+ 
+ 	const int confirmed = SpectateRelay::Confirmed();
++	const NetLink::Snapshot& link = NetLink::Current();
++	const bool linkBusy = link.netplayActive && link.hasPeer && link.peer.pending > 0;
++	bool catchUpServed = false;
++	size_t index = 0;
+ 
+ 	AcquireSRWLockExclusive(&g_lock);
+ 
+ 	for (Viewer& viewer : g_viewers)
+ 	{
++		const size_t position = index++;
++
+ 		if (!viewer.watching || ModChannel::Queued() >= kMostQueued)
+ 			continue;
+ 
++		if (viewer.catchingUp)
++		{
++			if (linkBusy || catchUpServed || position < g_catchUpTurn % (g_viewers.size() + 1))
++				continue;
++
++			catchUpServed = true;
++			g_catchUpTurn = position + 1;
++		}
++
+ 		Rewind(viewer, now);
+ 
+-		const int count = PackBatch(viewer.sentThrough + 1, confirmed);
++		const int batches = viewer.catchingUp ? kCatchUpBatches : 1;
+ 
+-		if (count == 0)
+-			continue;
++		for (int batch = 0; batch < batches && ModChannel::Queued() < kMostQueued; ++batch)
++		{
++			const int count = PackBatch(viewer.sentThrough + 1, confirmed);
++
++			if (count == 0)
++				break;
+ 
+-		const int size = static_cast<int>(sizeof(SpectateWire::Inputs)) + count * SpectateRelay::InputBytes();
++			const int size = static_cast<int>(sizeof(SpectateWire::Inputs)) + count * SpectateRelay::InputBytes();
+ 
+-		if (ModChannel::SendTo(viewer.id, g_batch, size, kInputsTtlMs, "spectate inputs"))
++			if (!ModChannel::SendTo(viewer.id, g_batch, size, kInputsTtlMs, "spectate inputs"))
++				break;
++
++			g_uploaded.fetch_add(static_cast<uint64_t>(size), std::memory_order_relaxed);
+ 			viewer.sentThrough += count;
++		}
+ 	}
+ 
++	if (!catchUpServed)
++		g_catchUpTurn = 0;
++
+ 	ReleaseSRWLockExclusive(&g_lock);
+ }
+ 
+@@ -399,6 +505,19 @@ void WatchLag()
+ 
+ 		const int lag = confirmed - viewer.ackedFrame;
+ 
++		if (viewer.catchingUp)
++		{
++			if (lag <= kMostBehindFrames / 2)
++			{
++				viewer.catchingUp = false;
++				NetLog::Write("spectate host: %llu caught up with the live match", static_cast<unsigned long long>(viewer.id));
++			}
++			else if (lag < SpectateRelay::kLogFrames - kLateJoinMargin / 2)
++			{
++				continue;
++			}
++		}
++
+ 		if (lag > kMostBehindFrames)
+ 		{
+ 			viewer.watching = false;
+@@ -435,6 +554,7 @@ void EndMatch()
+ 
+ 	SpectateRelay::Reset();
+ 	g_slowest = 0;
++	g_liveValid = false;
+ }
+ 
+ void __fastcall HookedDispatchMatch(int* command)
+@@ -574,6 +694,8 @@ void SpectateHost::Update()
+ 	if (session)
+ 	{
+ 		SpectateRelay::Capture(link.session);
++		CaptureLive(now);
++		LateJoin(now);
+ 		Stream(now);
+ 		WatchLag();
+ 	}
+@@ -617,6 +739,11 @@ void SpectateHost::SetAllowed(bool allowed)
+ 	LOG("SpectateHost: spectators are %s", allowed ? "allowed" : "not allowed");
+ }
+ 
++uint64_t SpectateHost::UploadedBytes()
++{
++	return g_uploaded.load(std::memory_order_relaxed);
++}
++
+ int SpectateHost::MaxViewers()
+ {
+ 	return g_maxViewers;
+diff --git a/src/Network/Spectate/SpectateHost.h b/src/Network/Spectate/SpectateHost.h
+index 4ef2f61..0427244 100644
+--- a/src/Network/Spectate/SpectateHost.h
++++ b/src/Network/Spectate/SpectateHost.h
+@@ -26,6 +26,7 @@ namespace SpectateHost
+ 		int sentThrough;
+ 		int ackedFrame;
+ 		uint32_t rewoundAt;
++		bool catchingUp;     // joined mid-match: still replaying the match from its first frame
+ 	};
+ 
+ 	void Initialize();
+@@ -37,6 +38,8 @@ namespace SpectateHost
+ 	bool IsAllowed();
+ 	void SetAllowed(bool allowed);
+ 
++	// Bytes of match inputs sent to viewers since the game started.
++	uint64_t UploadedBytes();
+ 	int MaxViewers();
+ 	void SetMaxViewers(int count);
+ 
+diff --git a/src/Network/Spectate/SpectateRelay.h b/src/Network/Spectate/SpectateRelay.h
+index f868451..fc95046 100644
+--- a/src/Network/Spectate/SpectateRelay.h
++++ b/src/Network/Spectate/SpectateRelay.h
+@@ -6,7 +6,7 @@
+ 
+ namespace SpectateRelay
+ {
+-	constexpr int kLogFrames = 16384;
++	constexpr int kLogFrames = 32768;
+ 
+ 	void Reset();
+ 	void Capture(uint32_t session);
+diff --git a/src/Network/Spectate/SpectateViewer.cpp b/src/Network/Spectate/SpectateViewer.cpp
+index 999fe2f..96c3e07 100644
+--- a/src/Network/Spectate/SpectateViewer.cpp
++++ b/src/Network/Spectate/SpectateViewer.cpp
+@@ -10,6 +10,7 @@
+ #include "Network/ReadyFlags.h"
+ #include "Network/Spectate/SpectateCode.h"
+ #include "Network/Spectate/SpectateFeed.h"
++#include "Game/Display/FrameWaitSkip.h"
+ #include "Network/Spectate/SpectateMatch.h"
+ #include "Network/Spectate/SpectateWire.h"
+ #include "Network/Steam/SteamInterfaces.h"
+@@ -34,7 +35,7 @@ using State = SpectateViewer::State;
+ constexpr DWORD kAskEveryMs = 2000;
+ constexpr int kAsks = 5;
+ constexpr DWORD kArmedEveryMs = 1000;
+-constexpr DWORD kEnterTimeoutMs = 20000;
++constexpr DWORD kEnterTimeoutMs = 45000;   // slow PCs need more than 20 s to load a watched match
+ constexpr DWORD kFriendsEveryMs = 3000;
+ constexpr DWORD kFriendsWantedMs = 5000;
+ constexpr DWORD kMessageTtlMs = 5000;
+@@ -151,8 +152,14 @@ bool StartSpectating(void* holder)
+ 	return TryWriteMemory(holder, &description, sizeof(description)) && CallStartSpectator(holder);
+ }
+ 
++// Great Lobby: a player match started from a lobby table builds its own session here (see SetSessionOverride).
++SpectateViewer::SessionOverrideFn g_sessionOverride = nullptr;
++
+ void __fastcall HookedChooseSession(void* holder, void* edx, int first, int second)
+ {
++	if (g_sessionOverride != nullptr && g_sessionOverride(holder))
++		return;
++
+ 	if (g_state != SpectateViewer::State_Entering || g_host == 0)
+ 	{
+ 		g_chooseSessionHook.Original()(holder, edx, first, second);
+@@ -160,7 +167,6 @@ void __fastcall HookedChooseSession(void* holder, void* edx, int first, int seco
+ 	}
+ 
+ 	g_sessionSeen = false;
+-	SpectateFeed::Reset();
+ 
+ 	if (!StartSpectating(holder))
+ 	{
+@@ -179,6 +185,7 @@ void OnMatchStart(const uint8_t* data, int size)
+ 	SpectateWire::MatchStart start = {};
+ 	memcpy(&start, data, sizeof(start));
+ 
++	SpectateFeed::Reset();
+ 	g_match = start.snapshot;
+ 	g_match.stageName[SpectateMatch::kStageNameBytes - 1] = 0;
+ 	g_match.patch[SpectateMatch::kPatchBytes - 1] = 0;
+@@ -407,10 +414,21 @@ void Arrive(DWORD now)
+ 	Finish("the match never started here. You join the host's next one");
+ }
+ 
++// Joined mid-match (or fell behind): skip the game's frame wait while many relayed frames are waiting, so the
++// match fast-forwards until it reaches the live frame.
++constexpr int kHurryFromFrames = 90;
++
++void Hurry()
++{
++	if (SpectateFeed::Buffered() >= kHurryFromFrames)
++		FrameWaitSkip::SkipNextWait();
++}
++
+ void Follow(DWORD now)
+ {
+ 	ReadyFlags::HoldBattleStart();
+ 	SpectateFeed::Pump();
++	Hurry();
+ 	SendAck(now);
+ 
+ 	if (g_dropped)
+@@ -504,6 +522,17 @@ void SpectateViewer::Initialize()
+ {
+ }
+ 
++void SpectateViewer::SetSessionOverride(SessionOverrideFn fn)
++{
++	g_sessionOverride = fn;
++
++	// The viewer parks its hook when it is idle; keep it live while an override is set.
++	if (fn != nullptr)
++		HookSessionBuilder(true);
++	else if (!g_hooksActive)
++		HookSessionBuilder(false);
++}
++
+ void SpectateViewer::Tick(const NetLink::Snapshot&)
+ {
+ 	RefreshFriends(GetTickCount());
+@@ -629,6 +658,14 @@ void SpectateViewer::Leave()
+ 	Become(State_Idle, "not watching anyone");
+ }
+ 
++void SpectateViewer::LeaveToMenu()
++{
++	if (g_state == State_Entering || g_state == State_Watching)
++		Finish("left the match");
++
++	Leave();
++}
++
+ SpectateViewer::State SpectateViewer::GetState()
+ {
+ 	return g_state;
+diff --git a/src/Network/Spectate/SpectateViewer.h b/src/Network/Spectate/SpectateViewer.h
+index 9241b50..bf92e34 100644
+--- a/src/Network/Spectate/SpectateViewer.h
++++ b/src/Network/Spectate/SpectateViewer.h
+@@ -29,6 +29,8 @@ namespace SpectateViewer
+ 	bool Watch(uint64_t host);
+ 	bool WatchCode(const char* code);
+ 	void Leave();
++	// Leaves the host and, when a spectator match is running here, ends it and goes back to the main menu.
++	void LeaveToMenu();
+ 
+ 	State GetState();
+ 	bool IsJoining();
+@@ -38,4 +40,8 @@ namespace SpectateViewer
+ 	void Friends(std::vector<SteamFriends::Friend>& out);
+ 
+ 	const char* StatusText();
++
++	// Great Lobby: lets another module build the session when the game asks for one. Return true when it did.
++	using SessionOverrideFn = bool (*)(void* holder);
++	void SetSessionOverride(SessionOverrideFn fn);
+ }
+diff --git a/src/Network/SpectatorCatchUp.cpp b/src/Network/SpectatorCatchUp.cpp
+index d3c3ebd..7344da6 100644
+--- a/src/Network/SpectatorCatchUp.cpp
++++ b/src/Network/SpectatorCatchUp.cpp
+@@ -8,6 +8,7 @@
+ #include "Network/NetLink.h"
+ #include "Network/NetLog.h"
+ #include "Network/SpectatorBacklog.h"
++#include "Network/Spectate/SpectateViewer.h"
+ #include "Network/SpectatorStore.h"
+ 
+ #include <cstdint>
+@@ -135,6 +136,13 @@ void ReportLapped()
+ 
+ bool IsWatchingARoomMatch(const NetLink::Snapshot& link)
+ {
++	// A mod spectate (SpectateViewer) feeds the spectator session itself (SpectateFeed hooks the same poll) and
++	// catches up on its own: this catch-up and its store would fight it, re-trying the hook every frame.
++	const SpectateViewer::State viewer = SpectateViewer::GetState();
++
++	if (viewer == SpectateViewer::State_Entering || viewer == SpectateViewer::State_Watching)
++		return false;
++
+ 	return g_modVals.spectatorCatchUp && link.backend == NetLink::Backend_Spectator && FrameWaitSkip::IsMeasured();
+ }
+ 
+diff --git a/src/Network/Steam/SteamCallbackGate.cpp b/src/Network/Steam/SteamCallbackGate.cpp
+new file mode 100644
+index 0000000..7d54f02
+--- /dev/null
++++ b/src/Network/Steam/SteamCallbackGate.cpp
+@@ -0,0 +1,258 @@
++#include "Network/Steam/SteamCallbackGate.h"
++
++#include "Core/logger.h"
++#include "Hooks/ImportPatch.h"
++
++#include <Windows.h>
++
++#include <atomic>
++
++namespace {
++
++// Same layout as Steamworks' CCallbackBase (MSVC, 32-bit): vtable, flags byte, callback id.
++class CallbackBase
++{
++public:
++	virtual void Run(void* param) = 0;
++	virtual void Run(void* param, bool ioFailure, uint64_t call) = 0;
++	virtual int GetCallbackSizeBytes() = 0;
++
++	uint8_t flags = 0;
++	int id = 0;
++};
++
++using RegisterCallback_t = void(__cdecl*)(CallbackBase*, int);
++using UnregisterCallback_t = void(__cdecl*)(CallbackBase*);
++
++constexpr int kGameLobbyJoinRequested = 333;
++constexpr int kLobbyInvite = 503;
++constexpr int kLobbyEnter = 504;
++constexpr int kLobbyDataUpdate = 505;
++constexpr int kLobbyChatUpdate = 506;
++constexpr int kLobbyChatMsg = 507;
++constexpr int kLobbyGameCreated = 509;
++constexpr int kLobbyMatchList = 510;
++constexpr int kLobbyKicked = 512;
++constexpr int kLobbyCreated = 513;
++
++constexpr int kMaxFilters = 8;
++constexpr int kMaxProxies = 48;
++
++struct Filter
++{
++	std::atomic<SteamCallbackGate::DropFn> drop{ nullptr };
++	std::atomic<void*> user{ nullptr };
++};
++
++RegisterCallback_t g_register = nullptr;
++UnregisterCallback_t g_unregister = nullptr;
++Filter g_filters[kMaxFilters];
++std::atomic<int> g_wrapped{ 0 };
++std::atomic<int> g_dropped{ 0 };
++bool g_patchedRegister = false;
++bool g_patchedUnregister = false;
++
++bool IsGated(int id)
++{
++	switch (id)
++	{
++	case kGameLobbyJoinRequested:
++	case kLobbyInvite:
++	case kLobbyEnter:
++	case kLobbyDataUpdate:
++	case kLobbyChatUpdate:
++	case kLobbyChatMsg:
++	case kLobbyGameCreated:
++	case kLobbyMatchList:
++	case kLobbyKicked:
++	case kLobbyCreated:
++		return true;
++	default:
++		return false;
++	}
++}
++
++bool ShouldDrop(int id, const void* param)
++{
++	if (param == nullptr)
++		return false;
++
++	for (Filter& filter : g_filters)
++	{
++		const SteamCallbackGate::DropFn drop = filter.drop.load(std::memory_order_acquire);
++
++		if (drop != nullptr && drop(id, param, filter.user.load(std::memory_order_relaxed)))
++		{
++			g_dropped.fetch_add(1, std::memory_order_relaxed);
++			return true;
++		}
++	}
++
++	return false;
++}
++
++class Proxy final : public CallbackBase
++{
++public:
++	void Bind(CallbackBase* inner, int callback)
++	{
++		m_inner = inner;
++		m_callback = callback;
++	}
++
++	CallbackBase* Inner() const { return m_inner; }
++
++	void Run(void* param) override
++	{
++		if (!ShouldDrop(m_callback, param))
++			m_inner->Run(param);
++	}
++
++	void Run(void* param, bool ioFailure, uint64_t call) override
++	{
++		if (!ShouldDrop(m_callback, param))
++			m_inner->Run(param, ioFailure, call);
++	}
++
++	int GetCallbackSizeBytes() override
++	{
++		return m_inner->GetCallbackSizeBytes();
++	}
++
++private:
++	CallbackBase* m_inner = nullptr;
++	int m_callback = 0;
++};
++
++// Fixed pool: no heap use, so it is safe whenever the game registers.
++Proxy g_proxies[kMaxProxies];
++std::atomic<bool> g_used[kMaxProxies] = {};
++
++Proxy* TakeProxy()
++{
++	for (int i = 0; i < kMaxProxies; ++i)
++	{
++		bool expected = false;
++
++		if (g_used[i].compare_exchange_strong(expected, true))
++			return &g_proxies[i];
++	}
++
++	return nullptr;
++}
++
++int ProxyIndexOf(CallbackBase* inner)
++{
++	for (int i = 0; i < kMaxProxies; ++i)
++	{
++		if (g_used[i].load() && g_proxies[i].Inner() == inner)
++			return i;
++	}
++
++	return -1;
++}
++
++void __cdecl GatedRegister(CallbackBase* callback, int id)
++{
++	if (callback == nullptr || !IsGated(id))
++	{
++		g_register(callback, id);
++		return;
++	}
++
++	Proxy* const proxy = TakeProxy();
++
++	if (proxy == nullptr)
++	{
++		g_register(callback, id);
++		return;
++	}
++
++	proxy->Bind(callback, id);
++	g_register(proxy, id);
++
++	// The game checks its own object's "registered" flag before unregistering; mirror what Steam wrote.
++	callback->flags = proxy->flags;
++	callback->id = proxy->id;
++	g_wrapped.fetch_add(1, std::memory_order_relaxed);
++}
++
++void __cdecl GatedUnregister(CallbackBase* callback)
++{
++	const int index = ProxyIndexOf(callback);
++
++	if (index < 0)
++	{
++		g_unregister(callback);
++		return;
++	}
++
++	g_unregister(&g_proxies[index]);
++	callback->flags = g_proxies[index].flags;
++	g_used[index].store(false);
++}
++
++bool Patch(const char* name, void* replacement, void** original)
++{
++	void* previous = nullptr;
++
++	if (!ImportPatch::Replace(GetModuleHandleA(nullptr), "steam_api.dll", name, replacement, &previous) ||
++		previous == nullptr)
++		return false;
++
++	// A second patch (Verify) returns our own function; keep the real one.
++	if (previous != replacement)
++		*original = previous;
++
++	return true;
++}
++
++}
++
++void SteamCallbackGate::InstallEarly()
++{
++	g_patchedRegister = Patch("SteamAPI_RegisterCallback", reinterpret_cast<void*>(&GatedRegister),
++		reinterpret_cast<void**>(&g_register));
++	g_patchedUnregister = Patch("SteamAPI_UnregisterCallback", reinterpret_cast<void*>(&GatedUnregister),
++		reinterpret_cast<void**>(&g_unregister));
++}
++
++void SteamCallbackGate::Verify()
++{
++	const bool registerAgain = Patch("SteamAPI_RegisterCallback", reinterpret_cast<void*>(&GatedRegister),
++		reinterpret_cast<void**>(&g_register));
++	const bool unregisterAgain = Patch("SteamAPI_UnregisterCallback", reinterpret_cast<void*>(&GatedUnregister),
++		reinterpret_cast<void**>(&g_unregister));
++
++	LOG("Steam callback gate: early %d/%d, now %d/%d, %d game lobby callback(s) wrapped", g_patchedRegister ? 1 : 0,
++		g_patchedUnregister ? 1 : 0, registerAgain ? 1 : 0, unregisterAgain ? 1 : 0, g_wrapped.load());
++}
++
++bool SteamCallbackGate::AddFilter(DropFn drop, void* user)
++{
++	if (drop == nullptr)
++		return false;
++
++	// Addons register from IM's init thread, one at a time: the user is written before the filter goes live.
++	for (Filter& filter : g_filters)
++	{
++		if (filter.drop.load(std::memory_order_acquire) != nullptr)
++			continue;
++
++		filter.user.store(user, std::memory_order_relaxed);
++		filter.drop.store(drop, std::memory_order_release);
++		return true;
++	}
++
++	return false;
++}
++
++int SteamCallbackGate::WrappedCount()
++{
++	return g_wrapped.load();
++}
++
++int SteamCallbackGate::DroppedCount()
++{
++	return g_dropped.load();
++}
+diff --git a/src/Network/Steam/SteamCallbackGate.h b/src/Network/Steam/SteamCallbackGate.h
+new file mode 100644
+index 0000000..16b850d
+--- /dev/null
++++ b/src/Network/Steam/SteamCallbackGate.h
+@@ -0,0 +1,25 @@
++#pragma once
++
++// Lets addons keep some of the game's own Steam lobby callbacks from reaching the game.
++//
++// The game registers its callbacks through its import of SteamAPI_RegisterCallback. That import is patched
++// from DllMain, before the game registers anything, and each lobby callback the game registers is wrapped
++// in a proxy. When an event arrives the proxy asks the registered filters; if one says "drop", the game
++// never sees it. With no filter registered every event passes through unchanged.
++//
++// Great Lobby uses it so the game's room code never reacts to the lobbies Great Lobby creates or joins.
++namespace SteamCallbackGate
++{
++	using DropFn = bool(__stdcall*)(int callbackId, const void* data, void* user);
++
++	// Patches the import. Safe inside DllMain: no logging, no allocation.
++	void InstallEarly();
++
++	// Called later from normal code: re-checks the patch (the loader may resolve imports after DllMain) and logs.
++	void Verify();
++
++	bool AddFilter(DropFn drop, void* user);
++
++	int WrappedCount();
++	int DroppedCount();
++}
+diff --git a/src/Palette/PalettePaint.cpp b/src/Palette/PalettePaint.cpp
+index 07037c4..125b4f8 100644
+--- a/src/Palette/PalettePaint.cpp
++++ b/src/Palette/PalettePaint.cpp
+@@ -94,7 +94,10 @@ int ResolveAt(uintptr_t named, int offset)
+ 	if (!TryReadMemory(&inner, reinterpret_cast<const void*>(named + offset), sizeof(inner)))
+ 		return -1;
+ 
+-	return PaletteTexture::Adopt(inner);
++	// Only textures already seen bound by the game (FindByPointer), never adopted from a raw pointer: a pointer
++	// read from a draw can be a texture the game already released (a rematch or a spectated match reloads the
++	// characters), and adopting it (AddRef, writing rows back, Release) corrupts the game's heap.
++	return PaletteTexture::FindByPointer(inner);
+ }
+ 
+ int ResolveNamed(uintptr_t named)
+@@ -117,7 +120,8 @@ int ResolveNamed(uintptr_t named)
+ 		return ResolveAt(named, GameOffsets::kPaletteWrapperTexture);
+ 	}
+ 
+-	const int direct = PaletteTexture::Adopt(named);
++	// Only textures already seen bound by the game, never adopted from a raw pointer (see ResolveAt).
++	const int direct = PaletteTexture::FindByPointer(named);
+ 
+ 	if (direct >= 0)
+ 		return direct;
+diff --git a/src/Training/FrameStepper.cpp b/src/Training/FrameStepper.cpp
+index fd7e424..c52b6be 100644
+--- a/src/Training/FrameStepper.cpp
++++ b/src/Training/FrameStepper.cpp
+@@ -74,6 +74,7 @@ void ForgetPause()
+ }
+ 
+ uint64_t g_callCount = 0;
++FrameStepper::CatchUpFn g_catchUp = nullptr;
+ uint64_t g_suppressedFrames = 0;
+ 
+ void SampleObservers()
+@@ -218,12 +219,20 @@ void __fastcall HookedFrameUpdate(void* outputByte, void* unused)
+ 
+ 	RunGameUpdate(outputByte, unused);
+ 
++	for (int extra = 0; extra < FrameStepper::kMostCatchUpUpdates && g_catchUp != nullptr && g_catchUp(); ++extra)
++		RunGameUpdate(outputByte, unused);
++
+ 	SampleObservers();
+ 	Profiler::EndTickFrame();
+ }
+ 
+ }
+ 
++void FrameStepper::SetCatchUp(CatchUpFn fn)
++{
++	g_catchUp = fn;
++}
++
+ bool FrameStepper::Initialize()
+ {
+ 	if (g_initialized)
+diff --git a/src/Training/FrameStepper.h b/src/Training/FrameStepper.h
+index 85cdd6d..1d649a3 100644
+--- a/src/Training/FrameStepper.h
++++ b/src/Training/FrameStepper.h
+@@ -11,6 +11,12 @@ namespace FrameStepper
+ 	};
+ 
+ 	bool Initialize();
++
++	// Asked after every normal game update: true runs one more update in the same tick (a watched match
++	// catching up to the live frame). At most kMostCatchUpUpdates extra per tick.
++	using CatchUpFn = bool (*)();
++	constexpr int kMostCatchUpUpdates = 7;
++	void SetCatchUp(CatchUpFn fn);
+ 	bool IsImplemented();
+ 	bool IsAvailable();
+ 

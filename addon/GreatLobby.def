@@ -1,0 +1,4 @@
+LIBRARY GreatLobby
+EXPORTS
+    UNI2_AddonInit
+    UNI2_AddonShutdown
