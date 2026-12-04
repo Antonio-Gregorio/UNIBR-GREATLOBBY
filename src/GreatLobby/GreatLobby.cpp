@@ -19,6 +19,7 @@
 #include "GreatLobby/RmlRenderD3D9.h"
 #include "GreatLobby/RmlSystem.h"
 #include "GreatLobby/SteamCallbackFilter.h"
+#include "Network/ModChannel.h"
 #include "Network/NetLink.h"
 
 #include <RmlUi/Core.h>
@@ -1082,6 +1083,7 @@ void GreatLobby::Render(IDirect3DDevice9* device)
 		}
 	} costReport{ inMatch };
 
+	ModChannel::Pump();
 	TableMatch::Update();
 
 	int finishedTable = 0;

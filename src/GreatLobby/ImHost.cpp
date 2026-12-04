@@ -5,19 +5,17 @@
 #include "Core/logger.h"
 #include "Core/utils.h"
 #include "Game/Engine/CodeSignatures.h"
+#include "Game/Engine/GameOffsets.h"
 #include "Game/Engine/GameState.h"
 #include "Game/Engine/SceneWatch.h"
 #include "Game/Replays/ReplayFiles.h"
 #include "Game/Stages/StageLibrary.h"
 #include "Network/GameResults.h"
-#include "Network/ModChannel.h"
 #include "Network/NetLink.h"
 #include "Network/NetLog.h"
 #include "Network/Spectate/SpectateFeed.h"
 #include "Network/Spectate/SpectateHost.h"
 #include "Network/Spectate/SpectateViewer.h"
-#include "Palette/NetworkPick.h"
-#include "Palette/PaletteLibrary.h"
 #include "Training/FrameStepper.h"
 
 #include <Windows.h>
@@ -239,9 +237,11 @@ uint32_t SceneWatch::Current()
 	return g_host != nullptr ? static_cast<uint32_t>(g_host->getScene()) : 0;
 }
 
+// Stages below IM's first custom slot are always the game's own.
 bool StageLibrary::IsGameStage(int number)
 {
-	return g_host != nullptr && g_host->isGameStage(number);
+	constexpr int kFirstCustomStage = 28;
+	return number >= 1 && number < kFirstCustomStage;
 }
 
 std::string ReplayFiles::GetFolder()
@@ -265,42 +265,102 @@ std::string ReplayFiles::SaveRecord(const std::vector<uint8_t>& record, const ch
 	return saved;
 }
 
-// ---------------------------------------------------------------- Palettes
-
-void NetworkPick::Remember(int chara, int colour, const char* file)
-{
-	if (g_host != nullptr)
-		g_host->setNetworkPalettePick(chara, colour, file);
-}
-
 // ---------------------------------------------------------------- Network
 
+namespace {
+
+uint32_t ReadAt(uintptr_t address)
+{
+	uint32_t value = 0;
+	TryReadDword(reinterpret_cast<const void*>(address), value);
+	return value;
+}
+
+bool ReadEndpoint(uintptr_t endpoint, NetLink::Endpoint& out)
+{
+	constexpr uint32_t kIndividualHigh = 0x01100001;
+
+	if (ReadAt(endpoint + GameOffsets::kGgpoEndpointUdp) == 0)
+		return false;
+
+	const uint32_t low = ReadAt(endpoint + GameOffsets::kGgpoEndpointSteamLow);
+	const uint32_t high = ReadAt(endpoint + GameOffsets::kGgpoEndpointSteamHigh);
+
+	if (high != kIndividualHigh || low == 0)
+		return false;
+
+	out.id = (static_cast<uint64_t>(high) << 32) | low;
+	out.state = ReadAt(endpoint + GameOffsets::kGgpoEndpointState);
+	out.pending = static_cast<int>(ReadAt(endpoint + GameOffsets::kGgpoEndpointPendingOutput));
+	out.ping = static_cast<int>(ReadAt(endpoint + GameOffsets::kGgpoEndpointRoundTrip));
+	return true;
+}
+
+void ReadPlayers(uintptr_t session, NetLink::Snapshot& out)
+{
+	const uint32_t players = ReadAt(session + GameOffsets::kGgpoPlayerCount);
+	const uint32_t endpoints = ReadAt(session + GameOffsets::kGgpoPlayerEndpoints);
+	uint8_t synchronizing = 0;
+	TryReadMemory(&synchronizing, reinterpret_cast<const void*>(session + GameOffsets::kGgpoSynchronizing), 1);
+
+	out.players = static_cast<int>(players);
+	out.spectators = static_cast<int>(ReadAt(session + GameOffsets::kGgpoSpectatorCount));
+	out.synchronizing = synchronizing != 0;
+
+	if (players < 1 || players > static_cast<uint32_t>(GameOffsets::kGgpoMostPlayers) || endpoints < 0x10000)
+		return;
+
+	for (uint32_t i = 0; i < players && !out.hasPeer; ++i)
+		out.hasPeer = ReadEndpoint(endpoints + i * GameOffsets::kGgpoEndpointStride, out.peer);
+}
+
+uint64_t ReadLobby()
+{
+	uint32_t half[2] = {};
+
+	if (!TryReadMemory(half, reinterpret_cast<const void*>(RvaToAddress(GameOffsets::kSessionManagerLobbyId)),
+		sizeof(half)))
+		return 0;
+
+	const uint64_t id = (static_cast<uint64_t>(half[1]) << 32) | half[0];
+	return ((id >> 56) & 0xff) == 1 && ((id >> 52) & 0x0f) == 8 ? id : 0;
+}
+
+}
+
+// The same reading IM's NetLink does: the game's GGPO session, its peer endpoint and the room lobby.
 const NetLink::Snapshot& NetLink::Current()
 {
 	static Snapshot snapshot = {};
-	Uni2NetStatus status = {};
-	status.size = sizeof(status);
+	snapshot = {};
+	snapshot.session = ReadAt(RvaToAddress(GameOffsets::kGgpoSession));
 
-	if (g_host == nullptr || !g_host->getNetStatus(&status))
+	if (snapshot.session >= 0x10000)
 	{
-		snapshot = {};
-		return snapshot;
+		const uint32_t vtable = ReadAt(snapshot.session);
+
+		if (vtable == RvaToAddress(GameOffsets::kGgpoBackendVTable))
+		{
+			snapshot.backend = Backend_Players;
+			ReadPlayers(snapshot.session, snapshot);
+		}
+		else if (vtable == RvaToAddress(GameOffsets::kGgpoSpectatorBackendVTable))
+		{
+			snapshot.backend = Backend_Spectator;
+			snapshot.hasPeer = ReadEndpoint(snapshot.session + GameOffsets::kGgpoSpectatorHostEndpoint, snapshot.peer);
+		}
+		else if (vtable != 0)
+		{
+			snapshot.backend = Backend_Unknown;
+		}
 	}
 
-	snapshot.session = status.session;
-	snapshot.backend = static_cast<Backend>(status.backend);
-	snapshot.synchronizing = status.synchronizing;
-	snapshot.players = status.players;
-	snapshot.spectators = status.spectators;
-	snapshot.hasPeer = status.hasPeer;
-	snapshot.peer.id = status.peer;
-	snapshot.peer.state = status.peerState;
-	snapshot.peer.pending = status.peerPending;
-	snapshot.peer.ping = status.peerPing;
-	snapshot.lobby = status.lobby;
-	snapshot.netplayActive = status.netplayActive;
-	snapshot.netplayFrame = status.netplayFrame;
-	snapshot.rollbacks = status.rollbacks;
+	uint8_t active = 0;
+	TryReadMemory(&active, reinterpret_cast<const void*>(RvaToAddress(GameOffsets::kNetplayActive)), 1);
+	snapshot.netplayActive = active != 0;
+	snapshot.netplayFrame = static_cast<int>(ReadAt(RvaToAddress(GameOffsets::kNetplayFrame)));
+	snapshot.rollbacks = static_cast<int>(ReadAt(RvaToAddress(GameOffsets::kRollbackCount)));
+	snapshot.lobby = ReadLobby();
 	return snapshot;
 }
 
@@ -318,30 +378,7 @@ void NetLog::Write(const char* format, ...)
 	va_end(args);
 
 	if (g_host != nullptr)
-		g_host->netLog(text);
-}
-
-namespace {
-
-void __stdcall ModMessage(const uint8_t* data, int size, uint64_t from, void* user)
-{
-	const auto handler = reinterpret_cast<ModChannel::Handler>(user);
-
-	if (handler != nullptr)
-		handler(data, size, from);
-}
-
-}
-
-void ModChannel::Register(uint16_t kind, Handler handler)
-{
-	if (g_host != nullptr && !g_host->registerModMessages(kind, &ModMessage, reinterpret_cast<void*>(handler)))
-		LOG_ERROR("GreatLobby: IM refused mod message kind %u", kind);
-}
-
-bool ModChannel::SendTo(uint64_t to, const void* data, int size, uint32_t ttlMs, const char* label)
-{
-	return g_host != nullptr && g_host->sendModMessage(to, data, size, ttlMs, label);
+		g_host->log(UNI2_LOG_INFO, text);
 }
 
 void GameResults::AddListener(Listener* listener)

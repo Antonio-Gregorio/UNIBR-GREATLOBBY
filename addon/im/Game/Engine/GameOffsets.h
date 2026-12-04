@@ -64,6 +64,24 @@ namespace GameOffsets
 	constexpr uintptr_t kRollbackCount = 0x845194;
 
 	constexpr uintptr_t kGgpoSession = 0x4448858;
+	constexpr uintptr_t kGgpoBackendVTable = 0x537910;
+	constexpr uintptr_t kGgpoSpectatorBackendVTable = 0x5379f4;
+	constexpr uintptr_t kGgpoPlayerEndpoints = 0xbd8;
+	constexpr uintptr_t kGgpoSpectatorHostEndpoint = 0x450;
+	constexpr uintptr_t kGgpoPlayerCount = 0x5d868;
+	constexpr uintptr_t kGgpoSpectatorCount = 0x5d85c;
+	constexpr uintptr_t kGgpoSynchronizing = 0x5d864;
+	constexpr int kGgpoMostPlayers = 4;
+	constexpr size_t kGgpoEndpointStride = 0x2e64;
+	constexpr uintptr_t kGgpoEndpointUdp = 0x04;
+	constexpr uintptr_t kGgpoEndpointSteamLow = 0x18;
+	constexpr uintptr_t kGgpoEndpointSteamHigh = 0x1c;
+	constexpr uintptr_t kGgpoEndpointRoundTrip = 0x860;
+	constexpr uintptr_t kGgpoEndpointState = 0x888;
+	constexpr uintptr_t kGgpoEndpointPendingOutput = 0x1ea8;
+	constexpr uintptr_t kSessionManagerLobbyId = 0x849031;
+	constexpr uintptr_t kNetplayActive = 0x5a49a0;
+	constexpr uintptr_t kNetplayFrame = 0x5a49a4;
 
 	constexpr uintptr_t kFnStartSessionFromDescription = 0x1c21c0;
 	constexpr uintptr_t kFnSessionTeardown = 0x1c0550;

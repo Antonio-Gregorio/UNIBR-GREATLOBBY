@@ -1,78 +1,47 @@
-GREAT LOBBY + IM - COMO INSTALAR
-================================
+GREAT LOBBY - COMO INSTALAR
+===========================
 
-O que vem nesta pasta
----------------------
-  dinput8.dll                       o UNI2 Improvement Mod (IM) com suporte ao Great Lobby
-  UNI2ModLoader.exe                 o gerenciador de mods e addons do IM
-  UNI2-IM/Addons/GreatLobby/        o addon Great Lobby (nao mexa dentro dela)
-  COMO-INSTALAR.txt                 este arquivo
-
-O Great Lobby e um addon do IM: o IM carrega ele sozinho. Esta versao do IM e necessaria
-porque o IM oficial ainda nao tem o que o Great Lobby usa (assistir partidas, mensagens entre
-jogadores, etc.).
+O Great Lobby e um addon do UNI2 Improvement Mod (IM). Precisa do IM oficial 1.0.2 ou mais novo
+ja instalado no jogo. Nao troca o dinput8.dll.
 
 
-1. ACHAR A PASTA DO JOGO
+1. INSTALAR
+-----------
+Pelo UNI2ModLoader.exe (mais facil):
+1. Feche o jogo.
+2. Abra o UNI2ModLoader.exe e importe o GreatLobby-addon.zip na parte de addons.
+
+Ou a mao:
+1. Feche o jogo.
+2. Na Steam: botao direito em UNDER NIGHT IN-BIRTH II Sys:Celes > Gerenciar > Explorar arquivos locais.
+3. Copie a pasta GreatLobby (de dentro do zip) para UNI2-IM/Addons/ na pasta do jogo.
+   Fica assim: UNI2-IM/Addons/GreatLobby/GreatLobby.dll
+
+
+2. CONFERIR SE DEU CERTO
 ------------------------
-Na Steam: botao direito em UNDER NIGHT IN-BIRTH II Sys:Celes > Gerenciar > Explorar arquivos locais.
-Abre a pasta onde fica o uni2.exe. E nela que tudo vai.
+- No jogo, aperte F1: na lista de addons aparece "Great Lobby" ligado, e no menu tem o
+  botao "Great Lobby".
 
 
-2. INSTALAR (WINDOWS)
----------------------
-1. FECHE O JOGO.
-2. Se voce ja tem um dinput8.dll na pasta do jogo (IM, RankWars ou outro mod), faca uma copia
-   dele antes (por exemplo, renomeie para dinput8.dll.antigo). Assim da para voltar depois.
-3. Copie TUDO desta pasta (dinput8.dll, UNI2ModLoader.exe e a pasta UNI2-IM) para a pasta do jogo.
-   Se o Windows perguntar, escolha "Substituir". A pasta UNI2-IM se junta com a que ja existe:
-   suas paletas, replays e configuracoes continuam.
-4. Abra o jogo normalmente pela Steam.
-
-
-3. INSTALAR (LINUX / STEAM DECK - PROTON)
------------------------------------------
-1. Faca os mesmos passos 1 a 3 acima.
-2. Proton 9 ou mais novo ja carrega o mod sozinho.
-   Proton mais antigo: botao direito no jogo > Propriedades > Opcoes de inicializacao:
-       WINEDLLOVERRIDES="dinput8=n,b" %command%
-
-
-4. CONFERIR SE DEU CERTO
-------------------------
-- No jogo, aperte F1: abre o menu do IM. Na lista de addons aparece "Great Lobby" ligado,
-  e no menu tem o botao "Great Lobby".
-- Ou abra o UNI2ModLoader.exe: o Great Lobby aparece na lista de addons.
-
-
-5. USAR
+3. USAR
 -------
 - Va em Network (modo online) e espere o menu carregar.
 - Segure CIMA e aperte START no controle (ou F9 no teclado, ou Back + RB), ou use o botao
   "Great Lobby" no F1.
 - Crie um lobby ou entre em um da lista. As partidas sao sempre casuais e nao passam pelos
   servidores da Arc.
-- Todos no lobby precisam ter esta mesma versao instalada.
+- Todos no lobby precisam ter a mesma versao do Great Lobby.
 
 
-6. IMPORTANTE
--------------
-- NAO aceite atualizacao do IM por enquanto: a versao oficial ainda nao carrega o Great Lobby.
-  Se aparecer aviso de atualizacao, ignore.
-- Para desligar o Great Lobby sem desinstalar: F1 > lista de addons > desligue "Great Lobby"
-  (ou pelo UNI2ModLoader.exe) e reinicie o jogo.
+4. DESLIGAR OU DESINSTALAR
+--------------------------
+- Desligar: F1 > lista de addons > desligue "Great Lobby" e reinicie o jogo.
+- Desinstalar: feche o jogo e apague a pasta UNI2-IM/Addons/GreatLobby.
 
 
-7. DESINSTALAR
---------------
-1. Feche o jogo.
-2. Apague a pasta UNI2-IM/Addons/GreatLobby.
-3. Para voltar ao mod que voce tinha antes: apague o dinput8.dll e renomeie o
-   dinput8.dll.antigo de volta para dinput8.dll.
-
-
-8. DEU PROBLEMA?
+5. DEU PROBLEMA?
 ----------------
-Mande para o Anton os arquivos mais recentes da pasta UNI2-IM/Logs (dentro da pasta do jogo):
+Mande os arquivos mais recentes da pasta UNI2-IM/Logs (dentro da pasta do jogo):
   UNI2_IM_<data>.log  e  UNI2_IM_NET_<data>.log
 e, se o jogo fechou sozinho, tambem o crash_<data>.txt e o crash_<data>.dmp.

@@ -3,11 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#define UNI2_ADDON_API_VERSION 3u
-
-#define UNI2_MODMSG_MAGIC 0x32494e55u
-#define UNI2_MODMSG_MAX_BYTES 4096
-#define UNI2_MODMSG_FIRST_ADDON_KIND 5u
+#define UNI2_ADDON_API_VERSION 5u
 #define UNI2_ADDON_INIT_EXPORT "UNI2_AddonInit"
 #define UNI2_ADDON_SHUTDOWN_EXPORT "UNI2_AddonShutdown"
 
@@ -47,12 +43,19 @@ struct Uni2GameResult
 	size_t recordSize;
 };
 
-enum Uni2NetBackend
+struct Uni2NetSessionStatus
 {
-	UNI2_NET_NONE = 0,
-	UNI2_NET_PLAYERS = 1,
-	UNI2_NET_SPECTATOR = 2,
-	UNI2_NET_UNKNOWN = 3
+	uint64_t peerSteamId;
+	uint32_t peerState;
+	int32_t players;
+	int32_t spectators;
+	int32_t pingMs;
+	int32_t kbpsSent;
+	int32_t pendingOutput;
+	int32_t localFramesBehind;
+	int32_t remoteFramesBehind;
+	bool synchronizing;
+	bool isSpectator;
 };
 
 enum Uni2SpectateState
@@ -67,31 +70,9 @@ enum Uni2SpectateState
 	UNI2_SPECTATE_KICKED = 7
 };
 
-struct Uni2NetStatus
-{
-	uint32_t size;
-	uint32_t session;
-	int backend;
-	bool netplayActive;
-	bool synchronizing;
-	bool hasPeer;
-	uint32_t peerState;
-	int peerPending;
-	int peerPing;
-	uint64_t peer;
-	uint64_t lobby;
-	int players;
-	int spectators;
-	int netplayFrame;
-	int rollbacks;
-};
-
-struct Uni2ModMessageHeader
-{
-	uint32_t magic;
-	uint16_t version;
-	uint16_t kind;
-};
+typedef bool (__stdcall* Uni2QueryNetSessionFn)(uintptr_t sessionPtr, Uni2NetSessionStatus* outStatus, void* user);
+typedef int (__stdcall* Uni2GetConfirmedFrameFn)(uintptr_t sessionPtr, void* user);
+typedef bool (__stdcall* Uni2ReadConfirmedInputFn)(uintptr_t sessionPtr, int frame, uint8_t* out32, void* user);
 
 struct Uni2AddonHost
 {
@@ -173,59 +154,42 @@ struct Uni2AddonHost
 	void (__stdcall* configSetString)(const char* section, const char* key, const char* value);
 	void (__stdcall* configSetInt)(const char* section, const char* key, int value);
 
-	// ---- API v3 (check apiVersion >= 3 before using anything below) ----
-	// Netplay, spectating, mod messages and frame pacing: what a network addon such as Great Lobby needs.
-
-	// Fills out (set out->size = sizeof(Uni2NetStatus) first). False when out is null or too small.
-	bool (__stdcall* getNetStatus)(Uni2NetStatus* out);
-	void (__stdcall* netLog)(const char* message);
-
-	// Mod messages ride IM's Steam P2P channel. Every message starts with a Uni2ModMessageHeader
-	// (magic UNI2_MODMSG_MAGIC, your kind); kinds below UNI2_MODMSG_FIRST_ADDON_KIND belong to IM.
-	bool (__stdcall* registerModMessages)(
-		uint16_t kind,
-		void (__stdcall* cb)(const uint8_t* data, int size, uint64_t from, void* user),
+	void (__stdcall* registerNetSessionProvider)(Uni2QueryNetSessionFn cb, void* user);
+	bool (__stdcall* isSpectatorStoreHeld)();
+	void (__stdcall* registerConfirmedInputProvider)(
+		Uni2GetConfirmedFrameFn getConfirmed,
+		Uni2ReadConfirmedInputFn readInput,
 		void* user);
-	bool (__stdcall* sendModMessage)(uint64_t to, const void* data, int size, uint32_t ttlMs, const char* label);
 
-	// IM's spectator mode (Uni2SpectateState).
+	int (__stdcall* getRawScene)();
+	bool (__stdcall* getLobbyMemberData)(uint64_t steamId, const char* key, char* outBuf, size_t outSize);
+	void (__stdcall* getNetplaySummary)(
+		int* outBackend,
+		bool* outSynchronizing,
+		int* outPeerState,
+		int* outSpectators,
+		bool* outInRoom,
+		int* outRoomSize);
+
+	void (__stdcall* setSessionBuilder)(bool (__stdcall* cb)(void* holder, void* user), void* user);
+
 	int (__stdcall* getSpectateState)();
 	bool (__stdcall* spectateWatch)(uint64_t host);
-	// Leaves the host; with toMainMenu, also ends a spectated match that is running here.
 	void (__stdcall* spectateLeave)(bool toMainMenu);
 	bool (__stdcall* getSpectatorsAllowed)();
 	void (__stdcall* setSpectatorsAllowed)(bool allowed);
-	// Newest frame received from the host, and frames received but not played yet.
 	int (__stdcall* getSpectateNewestFrame)();
 	int (__stdcall* getSpectateBufferedFrames)();
+	uint64_t (__stdcall* getSpectateUploadBytes)();
 
-	// When the game asks for a netplay session, cb may build it (return true) instead of IM. Null clears it.
-	void (__stdcall* setSessionBuilder)(bool (__stdcall* cb)(void* holder, void* user), void* user);
-	// Asked after every game update: true runs one more update in the same tick (up to 7). Null clears it.
 	void (__stdcall* setCatchUp)(bool (__stdcall* cb)(void* user), void* user);
-	// Asked before every Present: true skips showing that frame. Null clears it.
 	void (__stdcall* setPresentSkip)(bool (__stdcall* cb)(void* user), void* user);
 
-	// A full-screen addon screen owns the keyboard: IM's hotkeys and overlay keys stay off while it is set.
 	void (__stdcall* setKeyboardModal)(bool modal);
 	bool (__stdcall* isImOverlayOpen)();
 
-	// IM palettes: a character's palette folder, re-reading it, and the colour worn in online matches.
-	bool (__stdcall* getPaletteFolder)(int charaId, char* outBuf, size_t outSize);
-	void (__stdcall* rescanPalettes)(int charaId);
-	void (__stdcall* setNetworkPalettePick)(int charaId, int colour, const char* file);
-
-	// True for the stages the game itself has (bg number), false for IM custom stages and empty slots.
-	bool (__stdcall* isGameStage)(int number);
-
-	// The game's own Steam lobby callbacks (lobby enter/created/data/chat/invite/kicked/match list/join
-	// requested) pass through drop() first; true keeps that event from the game. IM wraps them from DllMain,
-	// before the game registers them.
 	void (__stdcall* registerSteamCallbackFilter)(bool (__stdcall* drop)(int callbackId, const void* data, void* user),
 		void* user);
-
-	// Bytes of match inputs this PC has sent to its spectators since the game started (only grows).
-	uint64_t (__stdcall* getSpectateUploadBytes)();
 };
 
 typedef bool (__stdcall* Uni2AddonInitFn)(const Uni2AddonHost* host, const char* addonDir);

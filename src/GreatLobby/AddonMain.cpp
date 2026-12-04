@@ -59,7 +59,7 @@ extern "C" bool __stdcall UNI2_AddonInit(const Uni2AddonHost* host, const char* 
 	if (!ImHost::Attach(host, addonDir))
 	{
 		if (host != nullptr && host->log != nullptr)
-			host->log(UNI2_LOG_ERROR, "GreatLobby: this IM is too old (addon API 3 or newer is needed)");
+			host->log(UNI2_LOG_ERROR, "GreatLobby: this IM is too old (addon API 5 or newer is needed)");
 
 		return false;
 	}

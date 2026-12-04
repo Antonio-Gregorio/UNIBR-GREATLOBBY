@@ -10,8 +10,6 @@
 #include "GreatLobby/SteamCallbackFilter.h"
 #include "GreatLobby/SteamLobbyApi.h"
 #include "GreatLobby/TableMatch.h"
-#include "Palette/NetworkPick.h"
-#include "Palette/PaletteLibrary.h"
 #include "GreatLobby/GameCustomColour.h"
 #include "GreatLobby/Notify.h"
 #include "GreatLobby/SessionLog.h"
@@ -2915,17 +2913,10 @@ std::string ColourLabel(int colour)
 	return text;
 }
 
-// IM wears the network pick in online matches (PaletteChoice -> NetworkPick::FileFor) and PaletteShare sends it
-// to the opponent and to viewers. An empty file falls back to the colour slot's own binding.
 void ApplyCustomPick()
 {
-	const int game = GameIndexOf(g_myCharacter);
-
-	if (game < 0)
+	if (GameIndexOf(g_myCharacter) < 0)
 		return;
-
-	// The colour is the game's own (stock or custom slot): no IM palette is worn over it.
-	NetworkPick::Remember(game, g_myColour - 1, "");
 
 	if (IsGameCustomColour(g_myColour))
 		LOG("GreatLobby: %s wears the game's custom colour %d (colour %d)", g_myCharacter.c_str(),
